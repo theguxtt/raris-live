@@ -17,11 +17,6 @@
 </head>
 <body>
 <header>
-  <select id="qual">
-    <option value="720,30,2500">Leve (720p 30)</option>
-    <option value="720,60,4000">Fluido (720p 60)</option>
-    <option value="1080,30,5000">Full HD (1080p 30)</option>
-  </select>
   <button id="iniciar">Transmitir tela</button>
   <button id="copiar" hidden>Copiar link</button>
   <button id="som" hidden>Ativar som</button>
@@ -34,46 +29,44 @@
 <script>
 const $ = id => document.getElementById(id);
 const status = t => $('status').textContent = t;
-const assistir = location.hash.slice(1);
+const SALA = 'theguxtt-raris-live';
+const cfg = new URLSearchParams(location.search);
+const num = (nome, padrao) => Number(cfg.get(nome)) || padrao;
 
-if (assistir) espectador(); else transmissor();
+if (typeof Peer === 'undefined') status('Falha ao carregar o componente de conexão. Desative o bloqueador de anúncios e recarregue.');
+else if (cfg.has('studio')) transmissor(); else espectador();
 
 function transmissor() {
+  status('Clique em "Transmitir tela".');
   let stream, peer;
   const chamadas = new Map();
   const contar = () => status('No ar. Assistindo: ' + chamadas.size);
 
   $('iniciar').onclick = async () => {
     if (stream) { location.reload(); return; }
-    const [altura, fps, kbps] = $('qual').value.split(',').map(Number);
+    const altura = num('h', 720), fps = num('f', 30), kbps = num('k', 2500);
     try {
       stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { height: { max: altura }, frameRate: { max: fps } }, audio: true });
+        video: { height: { max: altura }, frameRate: { max: fps } }, audio: cfg.get('audio') !== '0' });
     } catch (e) { status('Compartilhamento cancelado ou não suportado.'); return; }
     stream.getVideoTracks()[0].contentHint = 'motion';
     stream.getVideoTracks()[0].onended = () => location.reload();
     $('video').srcObject = stream;
     $('iniciar').textContent = 'Parar';
-    $('qual').disabled = true;
 
-    let id;
-    try { id = localStorage.getItem('liveId'); } catch (e) {}
-    if (!id) {
-      id = 'gux-' + Array.from(crypto.getRandomValues(new Uint8Array(8)), n => n.toString(16).padStart(2, '0')).join('');
-      try { localStorage.setItem('liveId', id); } catch (e) {}
-    }
-    peer = new Peer(id);
+    status('Conectando ao servidor...');
+    peer = new Peer(SALA);
     peer.on('open', () => {
       contar();
       $('copiar').hidden = false;
-      const link = location.href.split('#')[0] + '#' + id;
+      const link = location.origin + location.pathname;
       $('copiar').onclick = () => navigator.clipboard.writeText(link)
         .then(() => status('Link copiado.'), () => status(link));
     });
     peer.on('connection', con => {
       const quem = con.peer;
       if (chamadas.has(quem)) chamadas.get(quem).close();
-      else if (chamadas.size >= 5) { con.close(); return; }
+      else if (chamadas.size >= num('max', 5)) { con.close(); return; }
       const call = peer.call(quem, stream);
       chamadas.set(quem, call);
       contar();
@@ -93,12 +86,12 @@ function transmissor() {
       });
     });
     peer.on('disconnected', () => { if (!peer.destroyed) setTimeout(() => peer.reconnect(), 3000); });
-    peer.on('error', e => status('Erro: ' + e.type));
+    peer.on('error', e => status(e.type === 'unavailable-id' ? 'Já existe uma transmissão aberta. Feche a outra janela e tente em 1 minuto.' : 'Erro de conexão: ' + e.type));
   };
 }
 
 function espectador() {
-  $('qual').hidden = $('iniciar').hidden = true;
+  $('iniciar').hidden = true;
   $('som').hidden = $('cheia').hidden = false;
   $('som').onclick = () => { $('video').muted = false; $('video').play(); $('som').hidden = true; };
   $('cheia').onclick = () => {
@@ -109,18 +102,20 @@ function espectador() {
   const conectar = () => {
     status('Conectando...');
     const peer = new Peer();
+    const limite = setTimeout(() => repetir(), 15000);
     const repetir = () => {
       if (tentando) return;
-      status('Transmissão indisponível. Tentando de novo...');
+      status('Offline ou sem conexão. Tentando de novo...');
+      clearTimeout(limite);
       tentando = setTimeout(() => { tentando = null; peer.destroy(); conectar(); }, 4000);
     };
     peer.on('open', () => {
-      const con = peer.connect(assistir);
+      const con = peer.connect(SALA);
       con.on('close', repetir);
     });
     peer.on('call', call => {
       call.answer();
-      call.on('stream', s => { $('video').srcObject = s; status('Ao vivo'); });
+      call.on('stream', s => { $('video').srcObject = s; clearTimeout(limite); status('AO VIVO'); });
       call.on('close', repetir);
       call.peerConnection.addEventListener('connectionstatechange', () => {
         if (call.peerConnection && call.peerConnection.connectionState === 'failed') repetir();
@@ -128,7 +123,6 @@ function espectador() {
     });
     peer.on('error', repetir);
   };
-  window.onhashchange = () => location.reload();
   conectar();
 }
 </script>
