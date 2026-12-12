@@ -9,8 +9,7 @@
   html, body { margin: 0; height: 100%; background: #000; color: #fff; font-family: system-ui, sans-serif; }
   body { display: flex; flex-direction: column; }
   header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px; background: #18181b; }
-  button, select { padding: 8px 12px; border: 0; border-radius: 6px; font-size: 14px; }
-  button { background: #7c3aed; color: #fff; cursor: pointer; }
+  button { padding: 8px 12px; border: 0; border-radius: 6px; font-size: 14px; background: #7c3aed; color: #fff; cursor: pointer; }
   video { flex: 1; min-height: 0; width: 100%; }
   [hidden] { display: none !important; }
 </style>
@@ -49,7 +48,7 @@ function transmissor() {
       stream = await navigator.mediaDevices.getDisplayMedia({
         video: { height: { max: altura }, frameRate: { max: fps } }, audio: cfg.get('audio') !== '0' });
     } catch (e) { status('Compartilhamento cancelado ou não suportado.'); return; }
-    stream.getVideoTracks()[0].contentHint = 'detail';
+    stream.getVideoTracks()[0].contentHint = 'motion';
     stream.getVideoTracks()[0].onended = () => location.reload();
     $('video').srcObject = stream;
     $('iniciar').textContent = 'Parar';
@@ -115,6 +114,7 @@ function espectador() {
     });
     peer.on('call', call => {
       call.answer();
+      call.peerConnection.addEventListener('track', e => { if ('playoutDelayHint' in e.receiver) e.receiver.playoutDelayHint = 0; });
       call.on('stream', s => { $('video').srcObject = s; clearTimeout(limite); status('AO VIVO'); });
       call.on('close', repetir);
       call.peerConnection.addEventListener('connectionstatechange', () => {
