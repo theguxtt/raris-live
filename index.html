@@ -49,7 +49,7 @@ function transmissor() {
       stream = await navigator.mediaDevices.getDisplayMedia({
         video: { height: { max: altura }, frameRate: { max: fps } }, audio: cfg.get('audio') !== '0' });
     } catch (e) { status('Compartilhamento cancelado ou não suportado.'); return; }
-    stream.getVideoTracks()[0].contentHint = 'motion';
+    stream.getVideoTracks()[0].contentHint = 'detail';
     stream.getVideoTracks()[0].onended = () => location.reload();
     $('video').srcObject = stream;
     $('iniciar').textContent = 'Parar';
