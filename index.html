@@ -1,31 +1,136 @@
-﻿
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>TheGuxTT Live</title>
-  <style>
-    * { box-sizing: border-box; }
-    html, body {
-      margin: 0;
-      width: 100%;
-      height: 100%;
-      background: #000;
-    }
-    iframe {
-      display: block;
-      width: 100%;
-      height: 100%;
-      border: 0;
-    }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TheGuxTT Live</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; font-family: system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px; background: #18181b; }
+  button, select { padding: 8px 12px; border: 0; border-radius: 6px; font-size: 14px; }
+  button { background: #7c3aed; color: #fff; cursor: pointer; }
+  video { flex: 1; min-height: 0; width: 100%; }
+  [hidden] { display: none !important; }
+</style>
 </head>
 <body>
-  <iframe
-    src="https://vdo.ninja/?scene=0&room=BrabuletaAzul&sl"
-    allow="autoplay; fullscreen"
-    allowfullscreen>
-  </iframe>
+<header>
+  <select id="qual">
+    <option value="720,30,2500">Leve (720p 30)</option>
+    <option value="720,60,4000">Fluido (720p 60)</option>
+    <option value="1080,30,5000">Full HD (1080p 30)</option>
+  </select>
+  <button id="iniciar">Transmitir tela</button>
+  <button id="copiar" hidden>Copiar link</button>
+  <button id="som" hidden>Ativar som</button>
+  <button id="cheia" hidden>Tela cheia</button>
+  <span id="status"></span>
+</header>
+<video id="video" autoplay playsinline muted></video>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const status = t => $('status').textContent = t;
+const assistir = location.hash.slice(1);
+
+if (assistir) espectador(); else transmissor();
+
+function transmissor() {
+  let stream, peer;
+  const chamadas = new Map();
+  const contar = () => status('No ar. Assistindo: ' + chamadas.size);
+
+  $('iniciar').onclick = async () => {
+    if (stream) { location.reload(); return; }
+    const [altura, fps, kbps] = $('qual').value.split(',').map(Number);
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { height: { max: altura }, frameRate: { max: fps } }, audio: true });
+    } catch (e) { status('Compartilhamento cancelado ou não suportado.'); return; }
+    stream.getVideoTracks()[0].contentHint = 'motion';
+    stream.getVideoTracks()[0].onended = () => location.reload();
+    $('video').srcObject = stream;
+    $('iniciar').textContent = 'Parar';
+    $('qual').disabled = true;
+
+    let id;
+    try { id = localStorage.getItem('liveId'); } catch (e) {}
+    if (!id) {
+      id = 'gux-' + Array.from(crypto.getRandomValues(new Uint8Array(8)), n => n.toString(16).padStart(2, '0')).join('');
+      try { localStorage.setItem('liveId', id); } catch (e) {}
+    }
+    peer = new Peer(id);
+    peer.on('open', () => {
+      contar();
+      $('copiar').hidden = false;
+      const link = location.href.split('#')[0] + '#' + id;
+      $('copiar').onclick = () => navigator.clipboard.writeText(link)
+        .then(() => status('Link copiado.'), () => status(link));
+    });
+    peer.on('connection', con => {
+      const quem = con.peer;
+      if (chamadas.has(quem)) chamadas.get(quem).close();
+      else if (chamadas.size >= 5) { con.close(); return; }
+      const call = peer.call(quem, stream);
+      chamadas.set(quem, call);
+      contar();
+      const sair = () => { if (chamadas.get(quem) === call) { chamadas.delete(quem); call.close(); contar(); } };
+      con.on('close', sair);
+      call.on('close', sair);
+      call.peerConnection.addEventListener('connectionstatechange', async () => {
+        const pc = call.peerConnection;
+        if (!pc) return;
+        if (['failed', 'closed'].includes(pc.connectionState)) sair();
+        if (pc.connectionState === 'connected') {
+          const s = pc.getSenders().find(x => x.track && x.track.kind === 'video');
+          if (!s) return;
+          const p = s.getParameters();
+          if (p.encodings && p.encodings.length) { p.encodings[0].maxBitrate = kbps * 1000; await s.setParameters(p); }
+        }
+      });
+    });
+    peer.on('disconnected', () => { if (!peer.destroyed) setTimeout(() => peer.reconnect(), 3000); });
+    peer.on('error', e => status('Erro: ' + e.type));
+  };
+}
+
+function espectador() {
+  $('qual').hidden = $('iniciar').hidden = true;
+  $('som').hidden = $('cheia').hidden = false;
+  $('som').onclick = () => { $('video').muted = false; $('video').play(); $('som').hidden = true; };
+  $('cheia').onclick = () => {
+    const v = $('video');
+    if (v.requestFullscreen) v.requestFullscreen(); else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen();
+  };
+  let tentando;
+  const conectar = () => {
+    status('Conectando...');
+    const peer = new Peer();
+    const repetir = () => {
+      if (tentando) return;
+      status('Transmissão indisponível. Tentando de novo...');
+      tentando = setTimeout(() => { tentando = null; peer.destroy(); conectar(); }, 4000);
+    };
+    peer.on('open', () => {
+      const con = peer.connect(assistir);
+      con.on('close', repetir);
+    });
+    peer.on('call', call => {
+      call.answer();
+      call.on('stream', s => { $('video').srcObject = s; status('Ao vivo'); });
+      call.on('close', repetir);
+      call.peerConnection.addEventListener('connectionstatechange', () => {
+        if (call.peerConnection && call.peerConnection.connectionState === 'failed') repetir();
+      });
+    });
+    peer.on('error', repetir);
+  };
+  window.onhashchange = () => location.reload();
+  conectar();
+}
+</script>
 </body>
 </html>
